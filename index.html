@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>滚动歌词 · LRC 同步播放器</title>
+  <meta name="description" content="粘贴 LRC 歌词并播放音频，自动高亮和滚动显示，支持时间偏移、字体大小、全屏、点击歌词跳转等。">
+  <style>
+    :root{
+      --bg: #0e1014;
+      --panel: #151922;
+      --text: #e6e6e6;
+      --muted: #98a2b3;
+      --accent: #7c4dff;
+      --accent-2: #22d3ee;
+      --danger: #ef4444;
+      --radius: 12px;
+      --shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; background:
+        radial-gradient(1200px 600px at 80% -10%, rgba(124,77,255,.20), transparent 60%),
+        radial-gradient(900px 500px at -10% 110%, rgba(34,211,238,.18), transparent 60%),
+        var(--bg);
+      color:var(--text); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
+        "Hiragino Sans GB","Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+      overflow:hidden;
+    }
+    header{
+      display:flex; align-items:center; gap:.75rem;
+      padding:.75rem 1rem; border-bottom:1px solid rgba(255,255,255,.06);
+      backdrop-filter:saturate(1.2) blur(6px);
+      background:linear-gradient(to bottom, rgba(21,25,34,.9), rgba(21,25,34,.7));
+      position:sticky; top:0; z-index:5;
+    }
+    .brand{font-weight:700; letter-spacing:.3px}
+    .brand small{color:var(--muted); font-weight:500}
+    .spacer{flex:1}
+    .btn{
+      display:inline-flex; align-items:center; gap:.5rem;
+      padding:.55rem .9rem; border-radius:10px; border:1px solid rgba(255,255,255,.08);
+      background:#1a1f2b; color:#fff; cursor:pointer; user-select:none;
+      transition:.2s ease; text-decoration:none;
+    }
+    .btn:hover{transform:translateY(-1px); box-shadow:var(--shadow)}
+    .btn.ghost{background:transparent}
+    .btn.primary{background:linear-gradient(135deg, var(--accent), var(--accent-2)); border:0}
+    .btn.danger{background:linear-gradient(135deg, #ef4444, #f97316); border:0}
+    .btn[disabled]{opacity:.6; pointer-events:none}
+    .icon{width:1em; height:1em; display:inline-block}
+    main{
+      display:grid; grid-template-columns: 360px 1fr; gap:1rem;
+      height:calc(100% - 64px); padding:1rem;
+    }
+    @media (max-width: 980px){
+      main{grid-template-columns:1fr; height:auto; overflow:auto}
+      body{overflow:auto}
+    }
+    .panel{
+      background:rgba(21,25,34,.7); border:1px solid rgba(255,255,255,.08);
+      border-radius:var(--radius); padding:1rem; box-shadow:var(--shadow);
+    }
+    .panel h3{margin:.2rem 0 1rem 0; font-size:1rem; color:#c7d2fe}
+    .field{display:flex; flex-direction:column; gap:.5rem; margin-bottom:1rem}
+    .field label{font-size:.9rem; color:var(--muted)}
+    .field input[type="text"], .field input[type="url"], .field textarea{
+      width:100%; padding:.75rem .8rem; border-radius:10px; border:1px solid rgba(255,255,255,.1);
+      background:#0f1320; color:#fff; outline:none; transition:.2s;
+      font-family:inherit; font-size:.95rem;
+    }
+    .field textarea{min-height:180px; resize:vertical}
+    .row{display:flex; gap:.6rem; flex-wrap:wrap}
+    .hint{color:var(--muted); font-size:.85rem}
+    .chips{display:flex; gap:.5rem; flex-wrap:wrap}
+    .chip{
+      padding:.3rem .6rem; background:#0f1320; border:1px solid rgba(255,255,255,.08);
+      border-radius:999px; color:#cbd5e1; font-size:.8rem; user-select:none;
+    }
+    .lyric-wrap{
+      position:relative; height:100%; display:flex; flex-direction:column; gap:.5rem;
+    }
+    .nowline{
+      position:absolute; left:0; right:0; top:50%; border-top:1px dashed rgba(255,255,255,.08);
+      transform:translateY(-50%); pointer-events:none;
+    }
+    .viewer{
+      position:relative; flex:1 1 auto; overflow:auto; scroll-behavior:smooth;
+      border-radius:var(--radius); border:1px solid rgba(255,255,255,.08);
+      background:
+        linear-gradient(to bottom, rgba(124,77,255,.08), transparent 18% 82%, rgba(34,211,238,.08)),
+        #0b0f1a;
+      padding:48px 16px; /* 顶部/底部留白用于“居中滚动”效果 */
+    }
+    .lyrics{
+      list-style:none; margin:0; padding:0; counter-reset:line;
+      display:flex; flex-direction:column; gap:.2rem;
+    }
+    .lyrics li{
+      padding:.35rem .6rem; border-radius:10px; color:#cbd5e1;
+      transform-origin:left center; transition:transform .16s ease, background .16s ease, color .16s ease;
+      opacity:.85; font-size: clamp(16px, var(--font-size, 22px), 48px);
+      line-height:1.45; letter-spacing:.2px; cursor:default;
+    }
+    .lyrics li[data-clickable="1"]{cursor:pointer}
+    .lyrics li.active{
+      background:linear-gradient(135deg, rgba(124,77,255,.18), rgba(34,211,238,.18));
+      color:#fff; transform:scale(1.035); opacity:1;
+      text-shadow:0 1px 0 rgba(0,0,0,.36);
+      border:1px solid rgba(124,77,255,.25);
+    }
+    .meta{display:flex; gap:.75rem; align-items:center; color:var(--muted); font-size:.9rem}
+    .progress{
+      display:flex; align-items:center; gap:.6rem; background:#0f1320;
+      border:1px solid rgba(255,255,255,.08); border-radius:10px; padding:.5rem .6rem;
+    }
+    .time{min-width:70px; text-align:center; font-variant-numeric:tabular-nums}
+    input[type="range"]{width:160px}
+    .dropzone{
+      border:1px dashed rgba(255,255,255,.18); border-radius:10px; padding:.6rem .8rem;
+      background:rgba(124,77,255,.06); color:#cfd7ff; font-size:.9rem;
+    }
+    .toast{
+      position:fixed; right:16px; bottom:16px; z-index:50; padding:.65rem .8rem;
+      background:#111827; color:#fff; border:1px solid rgba(255,255,255,.08);
+      border-radius:10px; box-shadow:var(--shadow); opacity:0; transform:translateY(8px);
+      transition:.25s;
+    }
+    .toast.show{opacity:1; transform:translateY(0)}
+    .footer-hint{color:var(--muted); font-size:.85rem; margin-top:.4rem}
+    .kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; background:#0f1320; border:1px solid rgba(255,255,255,.1); padding:.05rem .35rem; border-radius:6px}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">🎶 滚动歌词 <small>· LRC 同步播放器</small></div>
+    <div class="spacer"></div>
+    <button id="btnTogglePlay" class="btn primary" title="空格键也可播放/暂停">
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="iconPath" d="M8 5v14l11-7z"/></svg>
+      <span id="playLabel">播放</span>
+    </button>
+    <button id="btnFullscreen" class="btn ghost" title="全屏显示（F 键）">⤢ 全屏</button>
+  </header>
+
+  <main>
+    <!-- 左侧控制面板 -->
+    <section class="panel" id="left">
+      <h3>音频与歌词</h3>
+
+      <div class="field">
+        <label>音频文件（拖放或选择）</label>
+        <div class="row">
+          <input id="audioFile" type="file" accept="audio/*" />
+          <input id="audioUrl" type="url" placeholder="或粘贴音频 URL（需要允许跨域）" />
+          <button id="btnLoadUrl" class="btn">载入 URL</button>
+        </div>
+        <div class="dropzone" id="dropAudio">可把音频文件直接拖到这里或歌词框中</div>
+        <div class="hint" id="audioName">未选择音频</div>
+      </div>
+
+      <div class="field">
+        <label>歌词（支持 <b>LRC</b> 时间戳；也可以纯文本）</label>
+        <textarea id="lrc" placeholder="[00:12.34] 这是有时间戳的歌词示例
+[00:18.00] 点击任何一句可跳转
+[00:22.50] 可用“时间偏移”微调同步
+[00:28.00] 全屏更适合演示/投屏"></textarea>
+        <div class="row">
+          <button id="btnParse" class="btn">载入歌词</button>
+          <button id="btnExample" class="btn ghost">示例歌词</button>
+          <button id="btnClear" class="btn danger">清空</button>
+        </div>
+        <div class="dropzone">也支持把 <code>.lrc</code> 或 <code>.txt</code> 文件拖进文本框</div>
+      </div>
+
+      <div class="field">
+        <label>模式</label>
+        <div class="chips" role="group" aria-label="模式">
+          <label class="chip"><input type="radio" name="mode" value="lrc" checked> 时间轴（LRC）</label>
+          <label class="chip"><input type="radio" name="mode" value="auto"> 自动滚动（无时间戳）</label>
+        </div>
+        <div class="hint">检测不到时间戳时会自动切换到“自动滚动”。</div>
+      </div>
+
+      <h3>播放与外观</h3>
+
+      <div class="field">
+        <label>时间偏移（毫秒）</label>
+        <div class="row">
+          <input id="offset" type="range" min="-5000" max="5000" step="10" value="0" />
+          <span class="hint" id="offsetLabel">0 ms</span>
+        </div>
+      </div>
+
+      <div class="field" id="autoSpeedField" style="display:none">
+        <label>自动滚动速度（秒/行，无时间戳时生效）</label>
+        <div class="row">
+          <input id="autoSpeed" type="range" min="0.5" max="8" step="0.1" value="3" />
+          <span class="hint" id="autoSpeedLabel">3.0 秒/行</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>字体大小</label>
+        <div class="row">
+          <input id="fontSize" type="range" min="16" max="48" step="1" value="26" />
+          <span class="hint" id="fontSizeLabel">26 px</span>
+        </div>
+      </div>
+
+      <div class="footer-hint">
+        ⌨️ 快捷键：<span class="kbd">Space</span> 播放/暂停 · <span class="kbd">↑/↓</span> 偏移 ±50ms · <span class="kbd">F</span> 全屏  
+        🔊 请确保你拥有音频与歌词的使用授权。
+      </div>
+    </section>
+
+    <!-- 右侧歌词区 -->
+    <section class="panel lytric panel--viewer" id="right">
+      <div class="lyric-wrap" id="app">
+        <div class="meta">
+          <div class="progress">
+            <span class="time" id="cur">00:00</span>
+            <input id="seek" type="range" min="0" max="1000" value="0" />
+            <span class="time" id="dur">00:00</span>
+          </div>
+          <span class="chip" id="metaInfo">准备就绪</span>
+        </div>
+        <div class="viewer" id="viewer" aria-live="polite" aria-label="歌词">
+          <div class="nowline" aria-hidden="true"></div>
+          <ol class="lyrics" id="lyrics"></ol>
+        </div>
+        <audio id="audio" preload="metadata" crossorigin="anonymous"></audio>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="assertive"></div>
+
+  <script>
+    /* 工具函数 */
+    const $ = s => document.querySelector(s);
+    const pad = (n, w=2) => String(Math.floor(n)).padStart(w,'0');
+    const fmt = t => {
+      if (!Number.isFinite(t)) return '00:00';
+      const s = Math.max(0, Math.floor(t));
+      const m = Math.floor(s/60), ss = s%60;
+      return `${pad(m)}:${pad(ss)}`;
+    };
+    const showToast = (msg, ms=1800) => {
+      const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+      clearTimeout(el._t); el._t = setTimeout(()=>el.classList.remove('show'), ms);
+    };
+
+    /* 解析 LRC：支持多时间戳、[offset:]、忽略元信息 */
+    function parseLRC(text){
+      const lines = (text||'').replace(/\r/g,'').split('\n');
+      const timeTag = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+      const metaTag = /^\[(?:ti|ar|al|by|ve):(.+?)\]$/i;
+      const offsetTag = /^\[offset:([+-]?\d+)\]$/i;
+      let offset = 0;
+      const entries = [];
+      for(const raw of lines){
+        const line = raw.trim();
+        if(!line) continue;
+        if (offsetTag.test(line)) { offset = parseInt(line.match(offsetTag)[1],10) || 0; continue; }
+        if (metaTag.test(line)) { continue; } // 忽略元信息
+        let m, times=[];
+        while((m = timeTag.exec(line))!==null){
+          const mm = parseInt(m[1],10)||0;
+          const ss = parseInt(m[2],10)||0;
+          let ms = 0;
+          if (m[3]!=null){
+            const frac = m[3];
+            // 支持 .1 / .12 / .123 三种：按 100ms / 10ms / 1ms 解释
+            ms = frac.length===3 ? parseInt(frac,10)
+               : frac.length===2 ? parseInt(frac,10)*10
+               : parseInt(frac,10)*100;
+          }
+          times.push(mm*60000 + ss*1000 + ms);
+        }
+        const textPart = line.replace(timeTag,'').trim();
+        if (times.length===0 && textPart){
+          // 纯文本：交给“自动模式”
+          entries.push({time:null, text:textPart});
+        } else {
+          for(const t of times){
+            entries.push({time:t, text:textPart});
+          }
+        }
+      }
+      // 只保留有文本的
+      const timed = entries.filter(e=>e.time!=null && e.text);
+      timed.sort((a,b)=>a.time-b.time);
+      return { timed, offset };
+    }
+
+    /* 渲染与同步 */
+    const state = {
+      timed: [],
+      mode: 'lrc', // lrc | auto
+      metaOffset: 0,
+      userOffset: 0,
+      cursor: -1,
+      raf: null,
+      fontSize: 26,
+      autoSecPerLine: 3,
+      duration: 0
+    };
+
+    const audio = $('#audio');
+    const lyricsEl = $('#lyrics');
+    const viewer = $('#viewer');
+    const seek = $('#seek');
+    const cur = $('#cur');
+    const dur = $('#dur');
+    const playBtn = $('#btnTogglePlay');
+    const playIconPath = $('#iconPath');
+    const playLabel = $('#playLabel');
+    const offsetRange = $('#offset');
+    const offsetLabel = $('#offsetLabel');
+    const fontSizeRange = $('#fontSize');
+    const fontSizeLabel = $('#fontSizeLabel');
+    const autoSpeed = $('#autoSpeed');
+    const autoSpeedLabel = $('#autoSpeedLabel');
+    const autoSpeedField = $('#autoSpeedField');
+    const metaInfo = $('#metaInfo');
+
+    function buildList(items, clickable=true){
+      lyricsEl.innerHTML = '';
+      for (let i=0;i<items.length;i++){
+        const li = document.createElement('li');
+        li.textContent = items[i].text || '';
+        li.dataset.index = i;
+        if (items[i].time!=null) {
+          li.dataset.start = items[i].time;
+          li.dataset.clickable = '1';
+        } else {
+          li.dataset.clickable = clickable ? '1' : '0';
+        }
+        if (li.dataset.clickable==='1') {
+          li.title = '点击跳转到此句';
+          li.addEventListener('click',()=>{
+            const st = parseInt(li.dataset.start||'0',10);
+            if (Number.isFinite(st)) {
+              const when = Math.max(0, (st + state.metaOffset + state.userOffset)/1000);
+              audio.currentTime = when;
+              audio.play();
+            }
+          });
+        }
+        lyricsEl.appendChild(li);
+      }
+      state.cursor = -1;
+      requestIdleCallback?.(()=>scrollActive(true));
+    }
+
+    function prepareFromText(text){
+      const {timed, offset} = parseLRC(text);
+      state.metaOffset = offset;
+      if (timed.length===0){
+        state.mode = 'auto';
+        showToast('未检测到时间戳，切换为“自动滚动”模式');
+        updateModeUI();
+        // 拆分为行
+        const lines = (text||'').replace(/\r/g,'').split('\n').map(s=>s.trim()).filter(Boolean);
+        const items = lines.map((t)=>({time:null, text:t}));
+        buildList(items, false);
+        metaInfo.textContent = `自动模式 · 共 ${items.length} 行`;
+      }else{
+        state.mode = 'lrc';
+        updateModeUI();
+        state.timed = timed;
+        buildList(timed);
+        metaInfo.textContent = `LRC 模式 · ${timed.length} 行 · [offset ${offset}ms]`;
+      }
+      // 持久化
+      localStorage.setItem('lrcText', text);
+    }
+
+    function updateModeUI(){
+      const lrcMode = state.mode==='lrc';
+      autoSpeedField.style.display = lrcMode ? 'none' : '';
+    }
+
+    function binarySearchByTime(ms){
+      const arr = state.timed;
+      let lo=0, hi=arr.length-1, ans=-1;
+      while(lo<=hi){
+        const mid=(lo+hi)>>1;
+        const t = arr[mid].time;
+        const next = arr[mid+1]?.time ?? Infinity;
+        if (ms>=t && ms<next){ ans=mid; break; }
+        else if (ms<t) hi=mid-1;
+        else lo=mid+1;
+      }
+      if (ans===-1 && ms>=arr[arr.length-1]?.time) ans=arr.length-1;
+      return ans;
+    }
+
+    function setActive(idx){
+      if (idx===state.cursor) return;
+      if (state.cursor>=0) lyricsEl.children[state.cursor]?.classList.remove('active');
+      state.cursor = idx;
+      if (idx>=0) lyricsEl.children[idx]?.classList.add('active');
+      scrollActive();
+    }
+
+    let scrollLock = false;
+    function scrollActive(immediate=false){
+      if (state.cursor<0) return;
+      const el = lyricsEl.children[state.cursor];
+      if (!el) return;
+      const top = el.offsetTop - viewer.clientHeight/2 + el.clientHeight/2;
+      if (scrollLock) return;
+      scrollLock = true;
+      viewer.scrollTo({top: Math.max(0, top), behavior: immediate? 'auto':'smooth'});
+      setTimeout(()=>scrollLock=false, immediate?0:220);
+    }
+
+    function tick(){
+      const t = (audio.currentTime*1000) - state.metaOffset - state.userOffset;
+      cur.textContent = fmt(audio.currentTime);
+      seek.value = audio.duration ? Math.round(audio.currentTime / audio.duration * 1000) : 0;
+
+      if (state.mode==='lrc' && state.timed.length){
+        const idx = binarySearchByTime(t);
+        if (idx>=0) setActive(idx);
+      } else {
+        // 自动滚动：根据速度或总时长匀速推进
+        const totalLines = lyricsEl.children.length;
+        if (!totalLines) return;
+        const secPerLine = state.autoSecPerLine || 3;
+        const progress = audio.currentTime / Math.max(1, audio.duration || (totalLines * secPerLine));
+        const idx = Math.min(totalLines-1, Math.floor(progress * totalLines));
+        setActive(idx);
+      }
+      state.raf = requestAnimationFrame(tick);
+    }
+
+    /* 事件绑定 */
+    $('#btnParse').addEventListener('click', ()=>{
+      prepareFromText($('#lrc').value);
+    });
+
+    $('#btnExample').addEventListener('click', ()=>{
+      const demo = `[ti:Demo Song][ar:You]
+[offset:0]
+[00:03.00] 轻按“播放”开始演示
+[00:08.00] 把你的 LRC 歌词粘贴到左侧
+[00:13.00] 上传或粘贴音频文件 / URL
+[00:18.00] 点击任意一句可跳到那一处
+[00:23.00] 用“时间偏移”微调同步
+[00:28.00] 祝你演出顺利 ✨`;
+      $('#lrc').value = demo;
+      prepareFromText(demo);
+      showToast('已载入示例歌词');
+    });
+
+    $('#btnClear').addEventListener('click', ()=>{
+      $('#lrc').value=''; lyricsEl.innerHTML=''; state.timed=[]; metaInfo.textContent='已清空';
+      localStorage.removeItem('lrcText');
+    });
+
+    // 模式切换
+    document.querySelectorAll('input[name="mode"]').forEach(r=>{
+      r.addEventListener('change', ()=>{
+        state.mode = r.value;
+        updateModeUI();
+        showToast(state.mode==='lrc'?'LRC 模式':'自动滚动模式');
+      });
+    });
+
+    // 偏移/外观
+    offsetRange.addEventListener('input', e=>{
+      state.userOffset = parseInt(e.target.value,10)||0;
+      offsetLabel.textContent = `${state.userOffset} ms`;
+      localStorage.setItem('offsetMs', String(state.userOffset));
+    });
+    fontSizeRange.addEventListener('input', e=>{
+      state.fontSize = parseInt(e.target.value,10)||26;
+      document.documentElement.style.setProperty('--font-size', state.fontSize+'px');
+      fontSizeLabel.textContent = `${state.fontSize} px`;
+      localStorage.setItem('fontSizePx', String(state.fontSize));
+    });
+    autoSpeed.addEventListener('input', e=>{
+      state.autoSecPerLine = parseFloat(e.target.value)||3;
+      autoSpeedLabel.textContent = `${state.autoSecPerLine.toFixed(1)} 秒/行`;
+      localStorage.setItem('autoSecPerLine', String(state.autoSecPerLine));
+    });
+
+    // 音频：文件/URL/拖拽
+    $('#audioFile').addEventListener('change', e=>{
+      const f = e.target.files?.[0]; if (!f) return;
+      const url = URL.createObjectURL(f);
+      loadAudio(url, f.name);
+    });
+    $('#btnLoadUrl').addEventListener('click', ()=>{
+      const url = $('#audioUrl').value.trim();
+      if (!url) return showToast('请粘贴音频 URL');
+      loadAudio(url, url);
+    });
+    function loadAudio(src, name='音频'){
+      audio.src = src; audio.playbackRate = 1;
+      audio.addEventListener('loadedmetadata', ()=>{
+        state.duration = audio.duration||0;
+        dur.textContent = fmt(audio.duration);
+      }, {once:true});
+      $('#audioName').textContent = `已载入：${name}`;
+      showToast('音频已就绪');
+    }
+
+    // 拖拽逻辑：支持拖到歌词框或专属区域
+    function bindDrop(el){
+      ['dragenter','dragover'].forEach(ev=>el.addEventListener(ev, e=>{
+        e.preventDefault(); e.stopPropagation(); el.style.borderColor='rgba(124,77,255,.6)';
+      }));
+      ['dragleave','drop'].forEach(ev=>el.addEventListener(ev, e=>{
+        e.preventDefault(); e.stopPropagation(); el.style.borderColor='rgba(255,255,255,.18)';
+      }));
+      el.addEventListener('drop', async e=>{
+        const files = e.dataTransfer?.files;
+        if (files && files.length){
+          for (const f of files){
+            if (f.type.startsWith('audio/')){
+              const url = URL.createObjectURL(f); loadAudio(url, f.name);
+            } else if (/\.(lrc|txt)$/i.test(f.name) || f.type==='text/plain'){
+              const text = await f.text(); $('#lrc').value = text; prepareFromText(text);
+            }
+          }
+        } else {
+          const text = e.dataTransfer?.getData('text/plain');
+          if (text && /^https?:\/\//i.test(text)){
+            // 可能是音频 URL
+            $('#audioUrl').value = text; loadAudio(text, text);
+          } else if (text){
+            $('#lrc').value = text; prepareFromText(text);
+          }
+        }
+      });
+    }
+    bindDrop($('#dropAudio')); bindDrop($('#lrc'));
+
+    // 播放控制
+    function setPlayingUI(p){
+      playIconPath.setAttribute('d', p ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z');
+      playLabel.textContent = p ? '暂停' : '播放';
+    }
+    playBtn.addEventListener('click', ()=>{
+      if (audio.paused) audio.play(); else audio.pause();
+    });
+    audio.addEventListener('play', ()=>{
+      cancelAnimationFrame(state.raf); state.raf = requestAnimationFrame(tick); setPlayingUI(true);
+    });
+    audio.addEventListener('pause', ()=>{
+      cancelAnimationFrame(state.raf); setPlayingUI(false);
+    });
+    audio.addEventListener('ended', ()=>{
+      cancelAnimationFrame(state.raf); setPlayingUI(false);
+    });
+
+    // 进度条拖动
+    let scrubbing=false;
+    seek.addEventListener('input', e=>{
+      scrubbing=true;
+      const p = (parseInt(e.target.value,10)||0)/1000;
+      if (Number.isFinite(audio.duration)) audio.currentTime = p*audio.duration;
+    });
+    seek.addEventListener('change', ()=>{ scrubbing=false; });
+
+    // 键盘快捷键
+    window.addEventListener('keydown', e=>{
+      if (['INPUT','TEXTAREA'].includes(document.activeElement.tagName) && e.code!=='Space') return;
+      if (e.code==='Space'){ e.preventDefault(); audio.paused?audio.play():audio.pause(); }
+      if (e.code==='ArrowUp'){ e.preventDefault(); offsetRange.value = String(Math.min(5000, (parseInt(offsetRange.value,10)||0)+50)); offsetRange.dispatchEvent(new Event('input')); }
+      if (e.code==='ArrowDown'){ e.preventDefault(); offsetRange.value = String(Math.max(-5000, (parseInt(offsetRange.value,10)||0)-50)); offsetRange.dispatchEvent(new Event('input')); }
+      if (e.key.toLowerCase()==='f'){ toggleFullscreen(); }
+    });
+
+    // 全屏
+    function toggleFullscreen(){
+      const root = $('#right');
+      if (!document.fullscreenElement){ root.requestFullscreen?.(); }
+      else { document.exitFullscreen?.(); }
+    }
+    $('#btnFullscreen').addEventListener('click', toggleFullscreen);
+
+    // 元数据与时间更新
+    audio.addEventListener('loadedmetadata', ()=>{ dur.textContent = fmt(audio.duration); });
+    audio.addEventListener('timeupdate', ()=>{ if (!scrubbing) cur.textContent = fmt(audio.currentTime); });
+
+    // 初始化：恢复设置与上次歌词
+    (function init(){
+      const last = localStorage.getItem('lrcText'); if (last) { $('#lrc').value = last; prepareFromText(last); }
+      const off = parseInt(localStorage.getItem('offsetMs')||'0',10); state.userOffset = off; offsetRange.value = String(off); offsetLabel.textContent = `${off} ms`;
+      const fs = parseInt(localStorage.getItem('fontSizePx')||'26',10); state.fontSize = fs; fontSizeRange.value = String(fs); fontSizeLabel.textContent = `${fs} px`; document.documentElement.style.setProperty('--font-size', fs+'px');
+      const sp = parseFloat(localStorage.getItem('autoSecPerLine')||'3'); state.autoSecPerLine = sp; autoSpeed.value = String(sp); autoSpeedLabel.textContent = `${sp.toFixed(1)} 秒/行`;
+      metaInfo.textContent = '准备就绪 · 粘贴歌词并载入';
+    })();
+
+    // 窗口尺寸变化时稍微矫正滚动
+    window.addEventListener('resize', ()=>scrollActive(true));
+  </script>
+</body>
+</html>
